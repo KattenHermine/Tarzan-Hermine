@@ -52,6 +52,8 @@ body {
 .tall span { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #fff; }
 .tall b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tall.hoyre { text-align: right; }
+/* Plattformrekorden står litt mindre under poengrekorden */
+.tall small { font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.85); font-variant-numeric: tabular-nums; }
 #liv { color: var(--accent); letter-spacing: 0.1em; font-size: 18px; line-height: 27px; }
 #liv i { color: var(--line); font-style: normal; }
 
@@ -172,7 +174,7 @@ body {
   <div class="tall"><span>Poeng</span><b id="poeng">0</b></div>
   <div class="tall"><span>Plattformer</span><b id="runde">0</b></div>
   <div class="tall"><span>Liv</span><b id="liv" aria-label="3 liv">●●●</b></div>
-  <div class="tall hoyre"><span>Rekord</span><b id="rekord">0</b></div>
+  <div class="tall hoyre"><span>Rekord</span><b id="rekord">0</b><small id="rekordPl" aria-label="Rekord i plattformer">(0 plattformer)</small></div>
 </div>
 
 <div id="forhold" aria-live="polite"></div>
@@ -186,7 +188,7 @@ body {
   <p>Slipp katten og land så nær midten av neste plattform som mulig. Følg med, for vinden og tyngdekraften endrer seg underveis.</p>
   <p><b>Trykk på skjermen når du vil hoppe.</b></p>
   <button type="button">Start</button>
-  <small class="versjon">Versjon 36</small>
+  <small class="versjon">Versjon 37</small>
 </div>
 
 <script>
@@ -279,14 +281,16 @@ const SYNLIG_BREDDE = 9;  // hvor mange meter av banen som vises i bredden
 const KAMERA_FORAN = 1.8; // hvor langt foran tauet kameraet ser
 
 // Henter rekorden, hvis nettleseren har lagret den.
-let rekord = 0;
+let rekord = 0, rekordPlattformer = 0;
 try {
   rekord = Number(localStorage.getItem("svinge-rekord")) || 0;
+  rekordPlattformer = Number(localStorage.getItem("svinge-rekord-plattformer")) || 0;
 } catch (e) {}
 
 function lagre() {
   try {
     localStorage.setItem("svinge-rekord", String(rekord));
+    localStorage.setItem("svinge-rekord-plattformer", String(rekordPlattformer));
   } catch (e) {}
 }
 
@@ -625,6 +629,8 @@ function land(nr) {
     spill.tekster.push({ x: spill.x, y: spill.y - 1.1, tekst: "+1 liv", liv: 1.4, perfekt: true });
   }
   if (spill.poeng > rekord) { rekord = spill.poeng; lagre(); }
+  // Flest plattformer i én runde er en egen rekord
+  if (spill.klart > rekordPlattformer) { rekordPlattformer = spill.klart; lagre(); }
   oppdaterTall();
   if (nyttLevel) {
     const level = Math.floor(spill.klart / innst.levelHver) + 1;
@@ -1461,6 +1467,7 @@ function oppdaterTall() {
   liv.innerHTML = "●".repeat(spill.liv) + "<i>" + "●".repeat(innst.liv - spill.liv) + "</i>";
   liv.setAttribute("aria-label", spill.liv + " liv");
   document.getElementById("rekord").textContent = rekord;
+  document.getElementById("rekordPl").textContent = "(" + rekordPlattformer + (rekordPlattformer === 1 ? " plattform)" : " plattformer)");
 }
 
 // Start
