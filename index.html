@@ -134,8 +134,9 @@ body {
   100% { opacity: 0; transform: translate(-50%, -70%) scale(1); }
 }
 #kant { position: fixed; inset: 0; pointer-events: none; opacity: 0; box-shadow: inset 0 0 70px 10px var(--c, #fff); }
+/* Blinket langs kanten dempes når himmelen er mørk (--styrke settes fra spillet) */
 #kant.vis { animation: blink 1.2s ease-out; }
-@keyframes blink { 0%, 40% { opacity: 1; } 20%, 60% { opacity: 0.25; } 100% { opacity: 0; } }
+@keyframes blink { 0%, 40% { opacity: var(--styrke, 1); } 20%, 60% { opacity: calc(0.25 * var(--styrke, 1)); } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .pille.ny, .pille.endret, .pille.endret b, .pille.ekstrem, #kant.vis, #liv.pluss { animation: none; }
   #varsel.vis, #level.vis { animation: none; opacity: 1; }
@@ -185,7 +186,7 @@ body {
   <p>Slipp katten og land så nær midten av neste plattform som mulig. Følg med, for vinden og tyngdekraften endrer seg underveis.</p>
   <p><b>Trykk på skjermen når du vil hoppe.</b></p>
   <button type="button">Start</button>
-  <small class="versjon">Versjon 35</small>
+  <small class="versjon">Versjon 36</small>
 </div>
 
 <script>
@@ -208,6 +209,7 @@ const innst = {
   minAvstand: 3.2,       // korteste hopp til neste plattform
   hoydeOpp: 2.0,         // hvor mye høyere neste plattform kan ligge
   hoydeNed: 3.0,         // hvor mye lavere neste plattform kan ligge
+  maksAvstand: 8.5,      // lengste hopp, så neste plattform alltid får plass på skjermen
   forsteRolige: 10,      // antall vanlige plattformer i starten
   roligeMin: 5,          // korteste rolige strekning i starten
   roligeMaks: 8,         // lengste rolige strekning i starten
@@ -393,7 +395,7 @@ function effektAv(deler) {
 // Prøver alle slippunkter og finner hvor langt det er mulig å nå med disse forholdene.
 function rekkevidde(effekt, hoydeEndring) {
   const g = innst.tyngdekraft * effekt.tyngde, L = innst.tauLengde, A = innst.svingvinkel * Math.PI / 180;
-  let lengst = -Infinity;
+  let lengst = -Infinity, kortest = Infinity;
   for (let a = -A + 0.02; a <= A; a += 0.03) {
     const w = Math.sqrt(2 * innst.svingTyngde / L * (Math.cos(a) - Math.cos(A)));
     let x = L * Math.sin(a), y = -KLARING - L + L * Math.cos(a);
@@ -401,10 +403,10 @@ function rekkevidde(effekt, hoydeEndring) {
     for (let i = 0; i < 3000; i++) {
       const bunn = y + FIGUR_RADIUS;
       vy += g / 240; vx += effekt.vind / 240; x += vx / 240; y += vy / 240;
-      if (vy > 0 && bunn <= hoydeEndring && y + FIGUR_RADIUS >= hoydeEndring) { lengst = Math.max(lengst, x); break; }
+      if (vy > 0 && bunn <= hoydeEndring && y + FIGUR_RADIUS >= hoydeEndring) { lengst = Math.max(lengst, x); kortest = Math.min(kortest, x); break; }
     }
   }
-  return lengst;
+  return { lengst, kortest };
 }
 
 // Lager neste plattform et stykke til høyre, litt høyere eller lavere enn den forrige.
@@ -434,10 +436,16 @@ function lagPlattform() {
     const [lav, hoy] = HOYDER[hoydeType];
     hoydeEndring = lav + Math.random() * (hoy - lav) - forrige.y * 0.12;
     if (forsok > 4) hoydeEndring = Math.abs(hoydeEndring); // nødløsning: legg den lavere
-    lengst = rekkevidde(effekt, hoydeEndring) - forrige.b / 2 - 0.2;
-    kortest = Math.max(innst.minAvstand, (forrige.b + bredde) / 2 + 0.5);
+    const rek = rekkevidde(effekt, hoydeEndring);
+    // Lengst: må kunne nås selv om du landet bakerst på forrige plattform.
+    // Med sterk medvind og lett tyngdekraft kan katten fly nesten 20 meter, men da havnet
+    // plattformen utenfor skjermen. Derfor er hoppet aldri lengre enn maksAvstand.
+    lengst = Math.min(rek.lengst - forrige.b / 2 - 0.2, innst.maksAvstand);
+    // Kortest: ikke oppå forrige plattform, og ikke så nær at medvinden blåser deg forbi
+    kortest = Math.max(innst.minAvstand, (forrige.b + bredde) / 2 + 0.5, rek.kortest + forrige.b / 2 + 0.2);
     if (lengst >= kortest) break;
   }
+  if (!isFinite(lengst)) lengst = kortest; // sikkerhetsnett: aldri en plattform uendelig langt unna
   const [fra, til] = LENGDER[lengdeType];
   avstand = kortest + (fra + Math.random() * (til - fra)) * Math.max(0, lengst - kortest);
   avstand = Math.min(Math.max(avstand, kortest), lengst);
@@ -497,6 +505,7 @@ function sjekkSone() {
   const kant = document.getElementById("kant");
   const farge = p.sone === "vanlig" ? "#ffffff" : p.ekstrem ? "#ff5d8f" : F[SONER[(endret[0] || p.deler[0]).type].farge];
   kant.style.setProperty("--c", farge);
+  kant.style.setProperty("--styrke", 1 - 0.5 * morke());
   visKort(kant, 1200);
 }
 function fyllBane() { while (spill.plattformer.length < spill.her + 4) lagPlattform(); }
@@ -536,7 +545,9 @@ function nyttSpill() {
   Object.assign(spill.plattformer[0], { synker: true, synk: 30, synkFart: 0 });
   settAnker(0);
   klarTilSving();
-  spill.kamera = { x: spill.anker.x + KAMERA_FORAN, y: 0 };
+  spill.kamera = { x: spill.anker.x + KAMERA_FORAN, y: 0, zoom: 1 };
+  spill.kameraGlid = null;
+  if (skjermB) { const b = kameraBilde(); Object.assign(spill.kamera, b); }
   spill.fase = "start";
   oppdaterTall();
 }
@@ -686,6 +697,7 @@ function bom() {
     spill.spor = [];
     spill.balanse = null;
     spill.fase = "start";
+    spill.kameraGlid = { x: spill.kamera.x, y: spill.kamera.y, zoom: spill.kamera.zoom || 1, t: 0 };
     spill.blink = 1.6;
     spill.tekster.push({ x: spill.x, y: spill.y - 0.9, tekst: "Mistet et liv", liv: 1.3, perfekt: false });
     return;
@@ -761,7 +773,8 @@ function tegnTyngde() {
   const del = p && p.deler.find(d => d.type === "tung" || d.type === "lett");
   if (!del) return;
   const n = del.nivaa, tung = del.type === "tung";
-  ctx.fillStyle = ctx.strokeStyle = F[SONER[del.type].farge];
+  const ef = effektFarge(F[SONER[del.type].farge], n);
+  ctx.fillStyle = ctx.strokeStyle = ef.farge;
   const antall = Math.round(5 + n * 3);
   for (let i = 0; i < antall; i++) {
     const tilf = Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 1;
@@ -773,7 +786,7 @@ function tegnTyngde() {
       const fart = (40 + tilf2 * 40) * (0.6 + n * 0.45);
       const y = (tilf2 * skjermH + spill.tid * fart) % (skjermH + 40) - 20;
       const lengde = 4 + n * 1.6;
-      ctx.globalAlpha = 0.45 + tilf * 0.4;
+      ctx.globalAlpha = (0.45 + tilf * 0.4) * ef.styrke;
       ctx.beginPath();
       ctx.moveTo(xx - 3, y - lengde); ctx.lineTo(xx + 3, y - lengde); ctx.lineTo(xx, y + 3); ctx.closePath(); ctx.fill();
     } else {
@@ -782,8 +795,8 @@ function tegnTyngde() {
       const y = skjermH - ((tilf2 * skjermH + spill.tid * fart) % (skjermH + 40)) + 20;
       const vugg = Math.sin(spill.tid * 1.5 + i) * 8;
       const rad = 3 + tilf * 3.5;
-      ctx.globalAlpha = 0.5 + tilf * 0.4;
-      ctx.lineWidth = 2;
+      ctx.globalAlpha = (0.5 + tilf * 0.4) * ef.styrke;
+      ctx.lineWidth = 2 - 0.6 * (1 - ef.styrke);
       ctx.beginPath(); ctx.arc(xx + vugg, y, rad, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha *= 0.35;
       ctx.beginPath(); ctx.arc(xx + vugg, y, rad, 0, Math.PI * 2); ctx.fill();
@@ -796,9 +809,10 @@ function tegnTyngde() {
 function tegnVind() {
   const { vind } = forhold();
   if (vind === 0) return;
-  ctx.strokeStyle = F["--vind"]; ctx.lineWidth = 1.5;
   // Sterkere vind gir flere, lengre og raskere streker.
   const styrke = Math.abs(vind) / innst.vindPerNivaa; // 1 til 9
+  const ef = effektFarge(F["--vind"], styrke + 1);
+  ctx.strokeStyle = ef.farge; ctx.lineWidth = 1.5;
   const lengde = 12 + styrke * 3, retning = Math.sign(vind);
   const antall = Math.round(6 + styrke * 3);
   for (let i = 0; i < antall; i++) {
@@ -809,7 +823,7 @@ function tegnVind() {
     if (retning < 0) x = bane - x;
     x -= lengde;
     const y = skjermH * (0.12 + tilfeldig * 0.7) + Math.sin(spill.tid * 2 + i) * 6;
-    ctx.globalAlpha = 0.25 + tilfeldig * 0.3;
+    ctx.globalAlpha = (0.25 + tilfeldig * 0.3) * ef.styrke;
     ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + lengde * retning, y); ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -822,14 +836,15 @@ function tegnVind() {
 // himmel: fra toppen og ned. aser: fra bakerst til fremst.
 // sol: plassering (andel av skjermen), farge og størrelse. stjerner: 0 er ingen, 1 er mange.
 // ============================================================
+// mork: hvor mørk himmelen er (0 lys, 1 helt mørk). Effektene dempes jo mørkere det er.
 const DOGN = [
-  { navn: "Morgen", himmel: ["#4f6fb8", "#93aee0", "#f3c2b4", "#ffdfa6"], aser: ["#9aa9cf", "#7387b8", "#52669a"],
+  { navn: "Morgen", mork: 0, himmel: ["#4f6fb8", "#93aee0", "#f3c2b4", "#ffdfa6"], aser: ["#9aa9cf", "#7387b8", "#52669a"],
     solX: 0.25, solY: 0.6, sol: "#fff0c2", solR: 4, stjerner: 0.1, maane: 0 },
-  { navn: "Dag", himmel: ["#2a78d0", "#58a3ea", "#9bcdf4", "#d6edfb"], aser: ["#86bfa5", "#5f9e86", "#3e7b69"],
+  { navn: "Dag", mork: 0, himmel: ["#2a78d0", "#58a3ea", "#9bcdf4", "#d6edfb"], aser: ["#86bfa5", "#5f9e86", "#3e7b69"],
     solX: 0.6, solY: 0.15, sol: "#fffbe8", solR: 3.4, stjerner: 0, maane: 0 },
-  { navn: "Kveld", himmel: ["#2c3570", "#7a4f8f", "#d9798a", "#f6b38a"], aser: ["#9b6a9c", "#6e4f8a", "#45396e"],
+  { navn: "Kveld", mork: 0.6, himmel: ["#2c3570", "#7a4f8f", "#d9798a", "#f6b38a"], aser: ["#9b6a9c", "#6e4f8a", "#45396e"],
     solX: 0.72, solY: 0.58, sol: "#ffecbe", solR: 4, stjerner: 1, maane: 0 },
-  { navn: "Natt", himmel: ["#070b26", "#131b48", "#262862", "#3c3572"], aser: ["#34315f", "#25234d", "#17163a"],
+  { navn: "Natt", mork: 1, himmel: ["#070b26", "#131b48", "#262862", "#3c3572"], aser: ["#34315f", "#25234d", "#17163a"],
     solX: 0.75, solY: 0.18, sol: "#dfe6ff", solR: 2.4, stjerner: 1.8, maane: 1 }
 ];
 const ASER = [
@@ -847,6 +862,23 @@ function bland(a, b, t, alfa = 1) {
 // Fargene på poengfeltene: midten først, så feltet rundt
 const SONEFARGER = ["#ff4f8b", "#ffd447"];
 const SOYLEFARGER = ["#5ec8a6", "#f2bd4f", "#ee7f7d", "#76a8f2", "#b58ef0", "#f79b5b", "#7fd36b"];
+
+// Hvor mørk himmelen er akkurat nå, med myk overgang mellom tidene på døgnet
+function morke() {
+  const dogn = Math.max(0, spill.dogn), hel = Math.floor(dogn);
+  const a = DOGN[hel % DOGN.length], b = DOGN[(hel + 1) % DOGN.length];
+  const r = dogn - hel, t = r * r * (3 - 2 * r);
+  return a.mork + (b.mork - a.mork) * t;
+}
+// Farge og styrke på vind og tyngdekraft, tilpasset himmelen.
+// På mørk himmel blandes fargen inn mot himmelfargen og blir svakere, så den ikke lyser for mye.
+// Ved høye nivåer er det mange flere streker og bobler, så hver av dem blir litt svakere.
+function effektFarge(hex, nivaa) {
+  const m = morke();
+  const farge = bland(hex, "#3c3a78", 0.45 * m);
+  const styrke = (1 - 0.6 * m) * (1 - 0.035 * Math.max(0, nivaa - 4));
+  return { farge, styrke };
+}
 
 function tegnBakgrunn() {
   // Finn de to tidene på døgnet vi er mellom, og hvor langt vi har kommet
@@ -1251,6 +1283,62 @@ function tegnFigur() {
 }
 
 // ============================================================
+// KAMERA
+// Kameraet står helt i ro mens katten svinger og flyr, så det er lett å sikte.
+// Det flytter seg og zoomer bare i overgangene: mens katten klatrer opp tauet
+// og etter at du har mistet et liv. Da glir det rolig til neste bilde.
+// ============================================================
+// Bildet som rammer inn hele svingen og neste plattform. Avhenger bare av tauet og
+// plattformene, ikke av hvor katten er, så det er det samme hele svingen.
+function kameraBilde() {
+  const her = spill.plattformer[spill.her], neste = spill.plattformer[spill.her + 1];
+  const ut = innst.tauLengde * Math.sin(innst.svingvinkel * Math.PI / 180) + FIGUR_RADIUS + 0.4;
+  const venstre = spill.anker.x - ut, hoyre = neste.x + neste.b / 2 + 1.2;
+  const zoom = Math.max(0.5, Math.min(1, (skjermB / basisSkala) / (hoyre - venstre)));
+  const synlig = skjermB / (basisSkala * zoom);
+  return { x: Math.min((venstre + hoyre) / 2, venstre + synlig / 2), y: her.y, zoom };
+}
+const KAMERA_GLID = 0.6; // sekunder kameraet bruker på å gli tilbake etter et bom
+function oppdaterKamera(dt) {
+  const k = spill.kamera;
+  if (!k.zoom) k.zoom = 1;
+  const myk = t => t * t * (3 - 2 * t);
+  if (spill.fase === "loftes" && spill.loft) {
+    // Overgang: glir fra der kameraet var til det nye bildet, akkurat ferdig når svingen starter
+    const l = spill.loft;
+    if (!l.kamFra) l.kamFra = { x: k.x, y: k.y, zoom: k.zoom };
+    const maal = kameraBilde();
+    const t = myk(Math.min(1, l.tid / (l.ned + l.varighet)));
+    k.x = l.kamFra.x + (maal.x - l.kamFra.x) * t;
+    k.y = l.kamFra.y + (maal.y - l.kamFra.y) * t;
+    k.zoom = l.kamFra.zoom + (maal.zoom - l.kamFra.zoom) * t;
+  } else if (spill.fase === "sving" || spill.fase === "start") {
+    const maal = kameraBilde();
+    const glid = spill.kameraGlid;
+    if (glid) {
+      // Rask, myk overgang tilbake etter et bom eller ved nytt spill
+      glid.t = Math.min(1, glid.t + dt / KAMERA_GLID);
+      const t = myk(glid.t);
+      k.x = glid.x + (maal.x - glid.x) * t; k.y = glid.y + (maal.y - glid.y) * t; k.zoom = glid.zoom + (maal.zoom - glid.zoom) * t;
+      if (glid.t >= 1) spill.kameraGlid = null;
+    } else {
+      // Helt stille
+      k.x = maal.x; k.y = maal.y; k.zoom = maal.zoom;
+    }
+  } else if (spill.fase === "flyr") {
+    // Står stille. Bare hvis katten er på vei ut av bildet, flytter kameraet seg akkurat nok til å holde den inne.
+    const synlig = skjermB / (basisSkala * k.zoom);
+    const kant = 1.2;
+    if (spill.x > k.x + synlig / 2 - kant) k.x = spill.x - synlig / 2 + kant;
+    if (spill.x < k.x - synlig / 2 + kant) k.x = spill.x + synlig / 2 - kant;
+    const over = (skjermH * 0.62) / (basisSkala * k.zoom) - kant; // meter over kamerapunktet som vises
+    if (spill.y < k.y - over) k.y = spill.y + over;
+  }
+  // I "landet" og "slutt" står kameraet også stille
+  skala = basisSkala * k.zoom;
+}
+
+// ============================================================
 // HOVEDLØKKE
 // ============================================================
 let sist = performance.now();
@@ -1313,21 +1401,7 @@ function løkke(naa) {
     }
   }
 
-  // Kameraet glir rolig etter figuren
-  const her = spill.plattformer[spill.her];
-  // Kameraet rammer inn svingen og neste plattform, og følger katten når den flyr
-  const neste = spill.plattformer[spill.her + 1];
-  // Er neste plattform langt unna, zoomer kameraet litt ut så du ser både katten og målet
-  const venstre = Math.min(spill.anker.x - innst.tauLengde * 0.85, spill.x - 1), hoyre = neste.x + neste.b / 2 + 1.5;
-  const zoomMaal = Math.max(0.72, Math.min(1, (skjermB / basisSkala) / (hoyre - venstre)));
-  spill.kamera.zoom = (spill.kamera.zoom || 1) + (zoomMaal - (spill.kamera.zoom || 1)) * (1 - Math.exp(-1.5 * dt));
-  skala = basisSkala * spill.kamera.zoom;
-  const synlig = skjermB / skala;
-  const ramme = Math.min((venstre + hoyre) / 2, venstre + synlig / 2);
-  const maalX = Math.max(ramme, spill.x + 1);
-  const mykhet = 1 - Math.exp(-2 * dt);
-  spill.kamera.x += (maalX - spill.kamera.x) * mykhet;
-  spill.kamera.y += (her.y - spill.kamera.y) * mykhet;
+  oppdaterKamera(dt);
 
   for (const gl of spill.glod) gl.styrke -= dt * 0.8;
   spill.glod = spill.glod.filter(gl => gl.styrke > 0);
